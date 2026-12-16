@@ -19,6 +19,7 @@ KNOWN_ORDER_STATUSES = [
     "CANCELLED",
 ]
 MANAGEABLE_ORDER_STATUSES = ["NEW", "PAID", "PROCESSING", "SHIPPED", "DELIVERED"]
+CANCELLATION_LIMIT_SECONDS = {"PAID": 30 * 60, "PROCESSING": 15 * 60}
 PAYMENT_METHODS = ["CARD", "TRANSFER", "CASH_ON_DELIVERY"]
 DELIVERY_METHODS = ["COURIER", "PARCEL_LOCKER", "PICKUP_POINT", "STORE_PICKUP"]
 
@@ -122,6 +123,9 @@ def check_cancellation(order, teraz):
     if status in ("SHIPPED", "DELIVERED", "CANCELLED"):
         return False
 
+    if not isinstance(status, str) or status not in CANCELLATION_LIMIT_SECONDS:
+        return None
+
     utworzono = _parse_order_date(order.get("created_at"))
     if utworzono is None:
         return None
@@ -131,12 +135,7 @@ def check_cancellation(order, teraz):
         # Zegar aplikacji zwraca czas lokalny bez informacji o strefie.
         return None
 
-    if status == "PAID":
-        limit_paid = 30 * 60
-        return sekundy <= limit_paid
-    if status == "PROCESSING":
-        return sekundy <= 900
-    return None
+    return sekundy <= CANCELLATION_LIMIT_SECONDS[status]
 
 
 def cancel_order(orders, order, confirm):
