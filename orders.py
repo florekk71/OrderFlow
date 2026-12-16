@@ -128,6 +128,26 @@ def check_cancellation(order, teraz):
     return None
 
 
+def cancel_order(orders, order, confirm):
+    """Sprawdź warunki raz i zapisz anulowanie tylko za zgodą pracownika."""
+    wynik = check_cancellation(order, get_current_datetime())
+    if wynik is None:
+        raise ValueError("Nie można ustalić, czy zamówienie można anulować.")
+    if wynik is False:
+        raise ValueError("Tego zamówienia nie można anulować.")
+
+    if confirm() is not True:
+        return False
+
+    # Zapis nie może zmienić wczytanego zamówienia, jeżeli plik jest niedostępny.
+    index = orders.index(order)
+    updated_orders = orders.copy()
+    updated_orders[index] = {**order, "status": "CANCELLED"}
+    save_orders(updated_orders)
+    orders[index]["status"] = "CANCELLED"
+    return True
+
+
 def sort_orders_by_date(orders, descending=True):
     """Zwraca zamówienia posortowane według daty utworzenia."""
     return sorted(orders, key=lambda order: order["created_at"], reverse=descending)
