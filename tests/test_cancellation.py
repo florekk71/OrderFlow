@@ -212,3 +212,68 @@ def test_standard_status_change_keeps_its_original_rules():
     with pytest.raises(ValueError):
         orders.change_order_status(cancelled, "NEW")
     assert cancelled["status"] == "CANCELLED"
+
+
+@pytest.mark.parametrize(
+    "identifier, message",
+    [("ABC", "format ORD-0001"), ("ORD-9999", "Nie znaleziono zamówienia")],
+)
+def test_invalid_or_missing_id_stops_before_confirmation(
+    monkeypatch, capsys, identifier, message
+):
+    read = Mock(return_value=identifier)
+    save = Mock()
+    monkeypatch.setattr("builtins.input", read)
+    monkeypatch.setattr(main, "load_orders", lambda: [])
+    monkeypatch.setattr(orders, "save_orders", save)
+
+    main.handle_order_cancellation()
+
+    assert message in capsys.readouterr().out
+    read.assert_called_once()
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize("status, limit", [("PAID", 1800), ("PROCESSING", 900)])
+@pytest.mark.parametrize("excess", [timedelta(days=1), timedelta(microseconds=1)])
+def test_elapsed_time_preserves_days_and_precision(status, limit, excess):
+    created_at = NOW - timedelta(seconds=limit) - excess
+    order = {"status": status, "created_at": created_at.isoformat()}
+    assert orders.check_cancellation(order, NOW) is False
+
+
+@pytest.mark.parametrize("status", ["PAID", "PROCESSING"])
+def test_mixed_timezone_information_prevents_a_decision(status):
+    order = {"status": status, "created_at": NOW.isoformat() + "+01:00"}
+    assert orders.check_cancellation(order, NOW) is None
+
+
+@pytest.mark.parametrize("days", [-365, 1])
+def test_new_has_no_time_limit(days):
+    created_at = NOW + timedelta(days=days)
+    order = {"status": "NEW", "created_at": created_at.isoformat()}
+    assert orders.check_cancellation(order, NOW) is True
+
+
+def test_second_attempt_after_reload_preserves_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DATA_DIRECTORY", tmp_path)
+    records = [
+        {"id": "ORD-0001", "status": "NEW", "total": 123.45},
+        {"id": "ORD-0002", "status": "NEW", "total": 31.00},
+    ]
+    before = deepcopy(records)
+    orders.save_orders(records)
+    assert orders.cancel_order(records, records[1], lambda: True)
+    saved = (tmp_path / "orders.json").read_bytes()
+    reloaded = orders.load_orders()
+    assert reloaded == [before[0], {**before[1], "status": "CANCELLED"}]
+    confirm = Mock(return_value=True)
+    save = Mock()
+    monkeypatch.setattr(orders, "save_orders", save)
+
+    with pytest.raises(ValueError, match="nie można anulować"):
+        orders.cancel_order(reloaded, reloaded[1], confirm)
+
+    confirm.assert_not_called()
+    save.assert_not_called()
+    assert (tmp_path / "orders.json").read_bytes() == saved
