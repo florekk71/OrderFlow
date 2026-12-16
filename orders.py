@@ -1,5 +1,7 @@
 """Podstawowe operacje na zamówieniach."""
 
+from datetime import datetime
+
 from customers import get_customer_name
 from products import format_price
 from storage import load_json, save_json
@@ -17,6 +19,7 @@ KNOWN_ORDER_STATUSES = [
     "CANCELLED",
 ]
 MANAGEABLE_ORDER_STATUSES = ["NEW", "PAID", "PROCESSING", "SHIPPED", "DELIVERED"]
+CANCELLATION_LIMIT_SECONDS = {"PAID": 30 * 60, "PROCESSING": 15 * 60}
 PAYMENT_METHODS = ["CARD", "TRANSFER", "CASH_ON_DELIVERY"]
 DELIVERY_METHODS = ["COURIER", "PARCEL_LOCKER", "PICKUP_POINT", "STORE_PICKUP"]
 
@@ -104,21 +107,83 @@ def change_order_status(order, new_status):
     order["status"] = normalized_status
 
 
+def _parse_order_date(created_at):
+    """Odczytaj datę ISO bez uzupełniania braków w danych historycznych."""
+    try:
+        return datetime.fromisoformat(created_at)
+    except (TypeError, ValueError):
+        return None
+
+
+def check_cancellation(order, teraz):
+    """Oceń możliwość anulowania. None oznacza brak podstaw do decyzji."""
+    status = order.get("status")
+    if status == "NEW":
+        return True
+    if status in ("SHIPPED", "DELIVERED", "CANCELLED"):
+        return False
+
+    if not isinstance(status, str) or status not in CANCELLATION_LIMIT_SECONDS:
+        return None
+
+    utworzono = _parse_order_date(order.get("created_at"))
+    if utworzono is None:
+        return None
+    try:
+        sekundy = (teraz - utworzono).total_seconds()
+    except TypeError:
+        # Zegar aplikacji zwraca czas lokalny bez informacji o strefie.
+        return None
+
+    return sekundy <= CANCELLATION_LIMIT_SECONDS[status]
+
+
+def cancel_order(orders, order, confirm):
+    """Sprawdź warunki raz i zapisz anulowanie tylko za zgodą pracownika."""
+    wynik = check_cancellation(order, get_current_datetime())
+    if wynik is None:
+        raise ValueError("Nie można ustalić, czy zamówienie można anulować.")
+    if wynik is False:
+        raise ValueError("Tego zamówienia nie można anulować.")
+
+    if confirm() is not True:
+        return False
+
+    # Zapis nie może zmienić wczytanego zamówienia, jeżeli plik jest niedostępny.
+    index = orders.index(order)
+    updated_orders = orders.copy()
+    updated_orders[index] = {**order, "status": "CANCELLED"}
+    save_orders(updated_orders)
+    orders[index]["status"] = "CANCELLED"
+    return True
+
+
 def sort_orders_by_date(orders, descending=True):
-    """Zwraca zamówienia posortowane według daty utworzenia."""
-    return sorted(orders, key=lambda order: order["created_at"], reverse=descending)
+    """Pokaż zamówienia bez czytelnej daty na końcu w obu kierunkach."""
+    dated = []
+    undated = []
+    for order in orders:
+        if _parse_order_date(order.get("created_at")) is None:
+            undated.append(order)
+        else:
+            dated.append(order)
+    dated.sort(key=lambda order: order["created_at"], reverse=descending)
+    return dated + undated
 
 
 def format_order_date(created_at):
     """Skraca datę ISO do formatu czytelnego w tabeli."""
-    return created_at.replace("T", " ")[:16]
+    date = _parse_order_date(created_at)
+    if date is None:
+        return "brak danych"
+    return date.isoformat(sep=" ", timespec="minutes")[:16]
 
 
 def format_order_summary(order, customer=None):
     """Buduje wiersz podsumowania zamówienia."""
     customer_name = get_customer_name(customer) if customer else order["customer_id"]
     return (
-        f'{order["id"]:<10} {format_order_date(order["created_at"]):<17} '
+        f'{order["id"]:<10} {format_order_date(order.get("created_at")):<17} '
         f'{customer_name:<25} {order["status"]:<12} '
         f'{format_price(order["total"]):>12}'
     )
@@ -129,7 +194,7 @@ def format_order_details(order, customer, products):
     product_index = {product["id"]: product for product in products}
     lines = [
         f'Zamówienie: {order["id"]}',
-        f'Data: {format_order_date(order["created_at"])}',
+        f'Data: {format_order_date(order.get("created_at"))}',
         f'Status: {order["status"]}',
         f'Płatność: {order["payment_method"]}',
         f'Dostawa: {order["delivery_method"]}',

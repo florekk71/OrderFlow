@@ -7,6 +7,7 @@ from orders import (
     PAYMENT_METHODS,
     add_order,
     build_order_item,
+    cancel_order,
     change_order_status,
     create_order,
     display_order_details,
@@ -36,6 +37,7 @@ def show_menu():
     print("3. Utwórz zamówienie")
     print("4. Zmień status zamówienia")
     print("5. Raport zamówień")
+    print("6. Anuluj zamówienie")
     print("0. Zakończ")
     print("-" * 44)
 
@@ -214,6 +216,44 @@ def handle_status_change():
     print(f'Status zamówienia {order["id"]} zmieniono na {new_status}.\n')
 
 
+def handle_order_cancellation():
+    """Obsługuje anulowanie niezależnie od standardowej zmiany statusu."""
+    order_id = input("Podaj ID zamówienia: ").strip()
+    if not is_valid_identifier(order_id, "ORD"):
+        print("ID zamówienia powinno mieć format ORD-0001.\n")
+        return
+
+    orders = load_orders()
+    order = find_order_by_id(orders, order_id)
+    if order is None:
+        print(f"Nie znaleziono zamówienia o ID {order_id.upper()}.\n")
+        return
+
+    def confirm():
+        print(f'Anulować zamówienie {order["id"]}?')
+        print("1. Potwierdź")
+        print("0. Wróć")
+        try:
+            return input("Wybierz opcję: ").strip() == "1"
+        except (EOFError, KeyboardInterrupt):
+            return False
+
+    try:
+        cancelled = cancel_order(orders, order, confirm)
+    except ValueError as error:
+        print(f"{error}\n")
+        return
+
+    if not cancelled:
+        print("Brak potwierdzenia. Zamówienie pozostaje bez zmian.\n")
+        return
+
+    print(f'Anulowano zamówienie {order["id"]}.')
+    if order.get("payment_method") in ("CARD", "TRANSFER"):
+        print("Wymagany jest ręczny zwrot środków.")
+    print()
+
+
 def handle_order_report():
     """Obsługuje wyświetlenie podsumowania zamówień."""
     show_section("RAPORT ZAMÓWIEŃ", 50)
@@ -228,6 +268,7 @@ def main():
         "3": handle_order_creation,
         "4": handle_status_change,
         "5": handle_order_report,
+        "6": handle_order_cancellation,
     }
 
     while True:
