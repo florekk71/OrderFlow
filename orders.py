@@ -1,5 +1,7 @@
 """Podstawowe operacje na zamówieniach."""
 
+from datetime import datetime
+
 from customers import get_customer_name
 from products import format_price
 from storage import load_json, save_json
@@ -102,6 +104,28 @@ def change_order_status(order, new_status):
         raise ValueError("Statusu zamówienia anulowanego nie można zmienić.")
 
     order["status"] = normalized_status
+
+
+def check_cancellation(order, teraz):
+    """Oceń możliwość anulowania. None oznacza brak podstaw do decyzji."""
+    status = order.get("status")
+    if status == "NEW":
+        return True
+    if status in ("SHIPPED", "DELIVERED", "CANCELLED"):
+        return False
+
+    try:
+        utworzono = datetime.fromisoformat(order["created_at"])
+        sekundy = (teraz - utworzono).total_seconds()
+    except (ValueError, TypeError, KeyError):
+        return None
+
+    if status == "PAID":
+        limit_paid = 30 * 60
+        return sekundy <= limit_paid
+    if status == "PROCESSING":
+        return sekundy <= 900
+    return None
 
 
 def sort_orders_by_date(orders, descending=True):
